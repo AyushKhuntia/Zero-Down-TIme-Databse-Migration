@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.zdt</groupId>
+        <artifactId>zdt-migration-platform</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>db-migrations</artifactId>
+    <name>db-migrations</name>
+    <description>
+        The single owner of the database schema. Migrations are applied by an explicit
+        command, never by an application at startup - that is what lets two application
+        versions run against one database at the same time.
+    </description>
+
+    <properties>
+        <db.url>jdbc:postgresql://localhost:5432/zdt_migration</db.url>
+        <db.user>zdt</db.user>
+        <db.password>zdt_secret</db.password>
+    </properties>
+
+    <build>
+        <plugins>
+            <!-- This module is SQL and nothing else: no main class, nothing to
+                 repackage. Declared purely to pin skip=true, so that adding a
+                 stray Java class here can never turn it into a Boot jar. -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+
+            <!--
+                Usage:
+                  mvn -pl db-migrations flyway:info
+                  mvn -pl db-migrations flyway:migrate -Dflyway.target=1   (baseline only)
+                  mvn -pl db-migrations flyway:migrate -Dflyway.target=2   (expand)
+                  mvn -pl db-migrations flyway:migrate -Dflyway.target=3   (enforce)
+                  mvn -pl db-migrations flyway:migrate -Dflyway.target=4   (contract)
+                  mvn -pl db-migrations flyway:clean                       (reset the demo)
+            -->
+            <plugin>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-maven-plugin</artifactId>
+                <version>${flyway.plugin.version}</version>
+                <configuration>
+                    <url>${db.url}</url>
+                    <user>${db.user}</user>
+                    <password>${db.password}</password>
+                    <cleanDisabled>false</cleanDisabled>
+                    <connectRetries>10</connectRetries>
+                    <locations>
+                        <location>filesystem:${project.basedir}/src/main/resources/db/migration</location>
+                    </locations>
+                </configuration>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.flywaydb</groupId>
+                        <artifactId>flyway-database-postgresql</artifactId>
+                        <version>${flyway.plugin.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>org.postgresql</groupId>
+                        <artifactId>postgresql</artifactId>
+                        <version>${postgresql.driver.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

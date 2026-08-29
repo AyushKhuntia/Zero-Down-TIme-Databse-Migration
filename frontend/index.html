@@ -1,0 +1,1265 @@
+<!DOCTYPE html>
+<!--
+  ===========================================================================
+  Zero-downtime migration console.
+
+  One file, no build step, no dependencies. Open http://localhost/ once the
+  stack is up (or open this file directly - it falls back to :8081 / :8082).
+
+  The panel at the top is the point of the whole project: it reads the real
+  column list of public.orders out of information_schema every two seconds.
+  When a Flyway migration runs, a chip appears or disappears on this page
+  while every other number keeps updating. Nothing restarts.
+  ===========================================================================
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zero-Downtime Migration Console</title>
+<style>
+  :root {
+    color-scheme: light;
+
+    --canvas:    #EDF1F5;
+    --surface:   #FFFFFF;
+    --inset:     #F6F8FB;
+    --ink:       #16202B;
+    --ink-2:     #5A6B7C;
+    --ink-3:     #93A3B3;
+    --rule:      #D3DCE5;
+
+    --blue:      #1B6FCF;
+    --blue-soft: #E7F0FB;
+    --green:     #10864E;
+    --green-soft:#E4F3EB;
+    --amber:     #B87500;
+    --amber-soft:#FBF1DE;
+    --red:       #C0392B;
+    --red-soft:  #FBEAE7;
+
+    --mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, 'Cascadia Mono',
+            Consolas, 'Courier New', monospace;
+    --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+    --r: 3px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* --- primitives ------------------------------------------------------ */
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+
+  h1, h2, h3 { margin: 0; letter-spacing: -0.02em; font-weight: 700; }
+  h1 { font-size: 17px; }
+  h2 { font-size: 15px; }
+  h3 { font-size: 13px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: var(--r);
+    padding: 16px 18px 18px;
+  }
+  .card-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 12px; margin-bottom: 14px;
+  }
+  .card-head .hint { font-size: 11px; color: var(--ink-3); text-align: right; }
+
+  .pill {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .pill.blue  { background: var(--blue-soft);  color: var(--blue);  border-color: #C7DCF5; }
+  .pill.green { background: var(--green-soft); color: var(--green); border-color: #C2E4D2; }
+  .pill.amber { background: var(--amber-soft); color: var(--amber); border-color: #EFDCB6; }
+  .pill.red   { background: var(--red-soft);   color: var(--red);   border-color: #F2C9C2; }
+  .pill.grey  { background: var(--inset);      color: var(--ink-3); border-color: var(--rule); }
+
+  button {
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px;
+    border-radius: var(--r);
+    border: 1px solid var(--ink);
+    background: var(--ink);
+    color: #fff;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  button:hover:not(:disabled) { background: #0B1620; }
+  button.secondary {
+    background: var(--surface); color: var(--ink); border-color: var(--rule);
+  }
+  button.secondary:hover:not(:disabled) { border-color: var(--ink-2); background: var(--inset); }
+  button.accent { background: var(--blue); border-color: var(--blue); }
+  button.accent:hover:not(:disabled) { background: #155CAD; border-color: #155CAD; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible, select:focus-visible, .seg button:focus-visible {
+    outline: 2px solid var(--blue); outline-offset: 2px;
+  }
+
+  input, select {
+    font-family: var(--mono);
+    font-size: 13px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--ink);
+    width: 100%;
+  }
+  label.field { display: block; margin-bottom: 12px; }
+  label.field > span { display: block; margin-bottom: 5px; }
+
+  .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r); overflow: hidden; }
+  .seg button {
+    border: none; border-radius: 0; background: var(--surface); color: var(--ink-2);
+    font-family: var(--mono); font-size: 11px; padding: 6px 11px; font-weight: 500;
+    letter-spacing: 0.04em;
+  }
+  .seg button + button { border-left: 1px solid var(--rule); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+
+  .bar { height: 6px; background: var(--inset); border-radius: 999px; overflow: hidden; display: flex; }
+  .bar > span { display: block; height: 100%; transition: width 400ms ease; }
+
+  .metric { display: flex; flex-direction: column; gap: 1px; }
+  .metric .value { font-family: var(--mono); font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .metric .label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 12px; }
+  .kv dt { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); align-self: center; }
+  .kv dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--ink-3); text-align: left; font-weight: 500;
+    padding: 0 10px 7px 0; border-bottom: 1px solid var(--rule); white-space: nowrap;
+  }
+  td {
+    padding: 7px 10px 7px 0; border-bottom: 1px solid #EDF1F5;
+    font-family: var(--mono); font-variant-numeric: tabular-nums; vertical-align: middle;
+  }
+  td.num, th.num { text-align: right; padding-right: 0; }
+  tr.pending td:first-child { box-shadow: inset 3px 0 0 var(--amber); padding-left: 9px; }
+
+  .empty {
+    background: var(--inset); border: 1px dashed var(--rule); border-radius: var(--r);
+    padding: 16px; font-size: 12px; color: var(--ink-2);
+  }
+  .empty strong { display: block; color: var(--ink); margin-bottom: 4px; font-size: 13px; }
+  code, .cmd {
+    font-family: var(--mono); font-size: 11.5px;
+    background: var(--inset); border: 1px solid var(--rule); border-radius: 2px;
+    padding: 2px 5px; color: var(--ink); display: inline-block;
+  }
+
+  /* --- header ---------------------------------------------------------- */
+  header.top {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(255,255,255,0.94);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--rule);
+    box-shadow: 0 1px 0 rgba(22,32,43,0.03);
+  }
+  .top-inner {
+    max-width: 1440px; margin: 0 auto; padding: 13px 24px;
+    display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: baseline; gap: 11px; margin-right: auto; }
+  .router-chip {
+    display: flex; align-items: center; gap: 9px;
+    border: 1px solid var(--rule); border-radius: var(--r);
+    padding: 6px 12px; background: var(--surface);
+  }
+  .router-chip .arrow { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
+  .dot.on { background: var(--green); }
+  .dot.off { background: var(--rule); }
+  .dot.live { animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: 0.35 } }
+
+  /* --- layout ---------------------------------------------------------- */
+  main { max-width: 1440px; margin: 0 auto; padding: 22px 24px 60px; }
+  .stack { display: flex; flex-direction: column; gap: 18px; }
+  .split { display: grid; grid-template-columns: 5fr 7fr; gap: 18px; align-items: start; }
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+
+  /* --- signature: the live schema plate -------------------------------- */
+  .schema {
+    background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r);
+    padding: 16px 18px 18px;
+  }
+  .schema-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .schema-head .table-name { font-family: var(--mono); font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; min-height: 52px; }
+  .chip {
+    border: 1px solid var(--rule); border-left: 3px solid var(--ink-3);
+    border-radius: 2px; background: var(--inset);
+    padding: 7px 11px; min-width: 118px;
+    animation: chipIn 340ms ease both;
+  }
+  .chip .cname { font-family: var(--mono); font-size: 12.5px; font-weight: 600; display: block; }
+  .chip .ctype { font-family: var(--mono); font-size: 10px; color: var(--ink-3); letter-spacing: 0.04em; }
+  .chip .cbadge { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600; }
+  .chip.new   { border-left-color: var(--blue);  background: var(--blue-soft); }
+  .chip.new .cbadge  { color: var(--blue); }
+  .chip.doomed { border-left-color: var(--amber); background: var(--amber-soft); }
+  .chip.doomed .cbadge { color: var(--amber); }
+  .chip.gone {
+    border: 1px dashed var(--rule); border-left: 3px dashed var(--red);
+    background: transparent; opacity: 0.7;
+  }
+  .chip.gone .cname { text-decoration: line-through; color: var(--ink-3); }
+  .chip.gone .cbadge { color: var(--red); }
+  @keyframes chipIn { from { opacity: 0; transform: translateY(-5px) } to { opacity: 1; transform: none } }
+
+  .coverage { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .coverage .bar { flex: 1 1 260px; min-width: 200px; height: 9px; }
+
+  /* --- phase rail ------------------------------------------------------ */
+  .rail { display: flex; flex-direction: column; }
+  .step {
+    display: grid; grid-template-columns: 34px 1fr auto; gap: 12px;
+    padding: 13px 0 13px 10px; border-top: 1px solid #EDF1F5;
+    border-left: 3px solid transparent; margin-left: -13px;
+  }
+  .step:first-of-type { border-top: none; }
+  .step .idx { font-family: var(--mono); font-size: 12px; color: var(--ink-3); font-weight: 600; padding-top: 1px; }
+  .step .title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
+  .step .detail { font-size: 11.5px; color: var(--ink-2); margin-top: 2px; }
+  .step .cmd { margin-top: 7px; font-size: 11px; }
+  .step.done .idx { color: var(--green); }
+  .step.done .title { color: var(--ink-2); }
+  .step.active { border-left-color: var(--blue); background: linear-gradient(90deg, var(--blue-soft), transparent 70%); }
+  .step.active .idx { color: var(--blue); }
+  .step.todo .title { color: var(--ink-3); }
+  .step.todo .detail { color: var(--ink-3); }
+
+  /* --- footer log ------------------------------------------------------ */
+  .log {
+    font-family: var(--mono); font-size: 11px; color: var(--ink-2);
+    display: flex; flex-direction: column; gap: 3px; max-height: 150px; overflow: hidden;
+  }
+  .log time { color: var(--ink-3); margin-right: 9px; }
+  .log .up { color: var(--green); }
+  .log .down { color: var(--red); }
+  .log .info { color: var(--blue); }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--ink); color: #fff; padding: 10px 18px; border-radius: var(--r);
+    font-size: 13px; z-index: 60; max-width: min(560px, 90vw);
+    box-shadow: 0 6px 20px rgba(22,32,43,0.22);
+    animation: toastIn 200ms ease both;
+  }
+  .toast.bad { background: var(--red); }
+  .toast.good { background: var(--green); }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 10px) } to { opacity: 1; transform: translate(-50%, 0) } }
+
+  .verdict {
+    border: 1px solid var(--rule); border-left: 3px solid var(--ink-3);
+    border-radius: 2px; padding: 11px 13px; margin-bottom: 14px; font-size: 12.5px;
+  }
+  .verdict.pass { border-left-color: var(--green); background: var(--green-soft); }
+  .verdict.fail { border-left-color: var(--red); background: var(--red-soft); }
+  .verdict strong { display: block; font-size: 13px; margin-bottom: 2px; }
+
+  .row-actions { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; }
+  .muted { color: var(--ink-3); }
+  .warn-note { font-size: 11.5px; color: var(--amber); margin-top: 9px; }
+  .scroll { max-height: 420px; overflow-y: auto; }
+
+  @media (max-width: 1080px) {
+    .split, .duo { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <h1>Zero-downtime migration</h1>
+      <span class="eyebrow">orders.customer_name &rarr; orders.customer_id</span>
+    </div>
+
+    <div class="router-chip" title="Where Nginx sends production traffic on /api/">
+      <span class="eyebrow">nginx :80</span>
+      <span class="arrow">&rarr;</span>
+      <span id="routerTarget" class="pill grey">checking</span>
+    </div>
+
+    <div class="router-chip">
+      <span class="dot" id="blueDot"></span><span class="mono" style="font-size:11px">blue :8081</span>
+      <span class="dot" id="greenDot" style="margin-left:10px"></span><span class="mono" style="font-size:11px">green :8082</span>
+    </div>
+
+    <div class="router-chip" title="Dashboard polling status">
+      <span class="dot live on" id="pollDot"></span>
+      <span class="eyebrow" id="pollLabel">live</span>
+    </div>
+  </div>
+</header>
+
+<main class="stack">
+
+  <!-- ===================== SIGNATURE ===================== -->
+  <section class="schema" aria-labelledby="schemaHeading">
+    <div class="schema-head">
+      <span class="eyebrow">live table shape, read from information_schema</span>
+      <span style="flex:1"></span>
+      <span id="schemaVersion" class="pill grey">flyway &mdash;</span>
+      <span id="schemaFk" class="pill grey">fk &mdash;</span>
+    </div>
+    <h2 id="schemaHeading" class="table-name" style="margin-bottom:12px">public.orders</h2>
+
+    <div class="chips" id="schemaChips">
+      <div class="chip"><span class="cname">waiting for green</span><span class="ctype">deploy v2 to inspect the schema</span></div>
+    </div>
+
+    <div class="coverage">
+      <span class="eyebrow">customer_id filled</span>
+      <div class="bar" role="img" aria-label="Share of orders that carry a customer_id">
+        <span id="covFill" style="width:0%; background:var(--blue)"></span>
+        <span id="covRest" style="width:100%; background:var(--amber-soft)"></span>
+      </div>
+      <span class="mono" id="covPct" style="font-size:15px; font-weight:600">&mdash;</span>
+      <span class="mono muted" id="covCounts" style="font-size:11.5px">&mdash;</span>
+    </div>
+  </section>
+
+  <div class="split">
+
+    <!-- ===================== PHASE RAIL ===================== -->
+    <section class="card" aria-labelledby="railHeading">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">expand &middot; migrate &middot; contract</span>
+          <h2 id="railHeading" style="margin-top:3px">Migration phases</h2>
+        </div>
+        <div class="hint">Order matters.<br>Each step assumes the one above it.</div>
+      </div>
+      <div class="rail" id="rail"></div>
+      <p class="muted" style="font-size:11.5px; margin:16px 0 0">
+        Detected from the database and the two running processes &mdash; not from a checklist
+        this page keeps for itself.
+      </p>
+    </section>
+
+    <div class="stack">
+
+      <div class="duo">
+        <!-- ===================== TRAFFIC ===================== -->
+        <section class="card" aria-labelledby="trafficHeading">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">the only number that matters</span>
+              <h2 id="trafficHeading" style="margin-top:3px">Requests</h2>
+            </div>
+          </div>
+          <div id="trafficBody">
+            <div class="empty">
+              <strong>No load running</strong>
+              Start the witness so the demo can prove nothing broke:
+              <div style="margin-top:8px"><code>node scripts\traffic-monitor.js</code></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== WRITE PATH ===================== -->
+        <section class="card" aria-labelledby="flagsHeading">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">green v2 runtime flags</span>
+              <h2 id="flagsHeading" style="margin-top:3px">Write path</h2>
+            </div>
+          </div>
+          <div id="flagsBody">
+            <p class="muted" style="font-size:12px; margin:0">Green is not running yet.</p>
+          </div>
+        </section>
+      </div>
+
+      <!-- ===================== BACKFILL ===================== -->
+      <section class="card" aria-labelledby="backfillHeading">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">1,000 rows per transaction, resumable</span>
+            <h2 id="backfillHeading" style="margin-top:3px">Backfill</h2>
+          </div>
+          <span id="backfillState" class="pill grey">idle</span>
+        </div>
+
+        <div style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px">
+          <label class="field" style="width:120px; margin:0">
+            <span class="eyebrow">batch size</span>
+            <input id="batchSize" type="number" min="1" max="50000" value="1000">
+          </label>
+          <label class="field" style="width:120px; margin:0">
+            <span class="eyebrow">throttle ms</span>
+            <input id="throttleMs" type="number" min="0" max="5000" value="25">
+          </label>
+          <button class="accent" id="startBackfill">Start backfill</button>
+          <button class="secondary" id="stopBackfill">Stop</button>
+        </div>
+
+        <div class="bar" style="margin-bottom:12px">
+          <span id="bfFill" style="width:0%; background:var(--blue)"></span>
+        </div>
+        <dl class="kv" id="backfillStats">
+          <dt>status</dt><dd class="muted">waiting for green</dd>
+        </dl>
+        <p class="warn-note" id="backfillNote" hidden></p>
+      </section>
+
+      <!-- ===================== VERIFICATION ===================== -->
+      <section class="card" aria-labelledby="verifyHeading">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">the gate before the read cutover</span>
+            <h2 id="verifyHeading" style="margin-top:3px">Verification</h2>
+          </div>
+          <button class="secondary" id="runVerify">Run verification</button>
+        </div>
+        <div id="verifyBody">
+          <p class="muted" style="font-size:12px; margin:0">
+            Run this after the backfill. If a single check fails, do not flip reads to the new column.
+</p>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="split">
+
+    <!-- ===================== PLACE ORDER ===================== -->
+    <section class="card" aria-labelledby="orderHeading">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">write to one deployment on purpose</span>
+          <h2 id="orderHeading" style="margin-top:3px">Place an order</h2>
+        </div>
+      </div>
+
+      <label class="field">
+        <span class="eyebrow">send to</span>
+        <div class="seg" id="writeTarget" role="group" aria-label="Which deployment receives the write">
+          <button type="button" data-t="active" aria-pressed="true">active (:80)</button>
+          <button type="button" data-t="blue" aria-pressed="false">blue :8081</button>
+          <button type="button" data-t="green" aria-pressed="false">green :8082</button>
+        </div>
+      </label>
+
+      <form id="orderForm" autocomplete="off">
+        <label class="field">
+          <span class="eyebrow">customer name</span>
+          <input id="customerName" name="customerName" maxlength="200" value="Ayush Sharma" required>
+        </label>
+        <label class="field">
+          <span class="eyebrow">amount</span>
+          <input id="amount" name="amount" type="number" step="0.01" min="0.01" value="1499.00" required>
+        </label>
+        <div class="row-actions">
+          <button type="submit" id="placeOrder">Place order</button>
+          <button type="button" class="secondary" id="placeTen">Place 10</button>
+        </div>
+      </form>
+      <p id="orderResult" class="mono" style="font-size:11.5px; margin:14px 0 0; min-height:32px; color:var(--ink-2)"></p>
+    </section>
+
+    <!-- ===================== ORDERS ===================== -->
+    <section class="card" aria-labelledby="ordersHeading">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">newest first &middot; amber = no customer_id yet</span>
+          <h2 id="ordersHeading" style="margin-top:3px">Orders</h2>
+        </div>
+        <div class="seg" id="readSourceSel" role="group" aria-label="Which deployment answers the read">
+          <button type="button" data-t="green" aria-pressed="true">via green</button>
+          <button type="button" data-t="blue" aria-pressed="false">via blue</button>
+          <button type="button" data-t="active" aria-pressed="false">via nginx</button>
+        </div>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th class="num">id</th>
+              <th>customer_name</th>
+              <th class="num">customer_id</th>
+              <th>customers.name</th>
+              <th class="num">amount</th>
+              <th>read from</th>
+              <th>created</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody">
+            <tr><td colspan="7" class="muted">loading&hellip;</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="font-size:11.5px; margin:14px 0 0" id="ordersFooter"></p>
+    </section>
+  </div>
+
+  <!-- ===================== EVENT LOG ===================== -->
+  <section class="card" aria-labelledby="logHeading">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">detected changes, timestamped</span>
+        <h2 id="logHeading" style="margin-top:3px">What happened</h2>
+      </div>
+      <div class="hint">Everything here was noticed by polling,<br>not announced by a button press.</div>
+    </div>
+    <div class="log" id="eventLog"></div>
+  </section>
+
+</main>
+
+<script>
+'use strict';
+
+/* ==========================================================================
+ * Endpoints.
+ *
+ * Three ways to run this project, so the base URLs are probed rather than
+ * assumed: through Nginx (/blue/, /green/), or straight at the ports when
+ * Nginx is not in play or the file is opened from disk.
+ * ========================================================================== */
+const ORIGIN = location.protocol === 'file:' ? 'http://localhost' : location.origin;
+
+const runtime = {
+  blue:   { candidates: [ORIGIN + '/blue/api',  'http://localhost:8081/api'], base: null, up: false, info: null },
+  green:  { candidates: [ORIGIN + '/green/api', 'http://localhost:8082/api'], base: null, up: false, info: null },
+  active: { base: ORIGIN + '/api' },
+  router: null,
+  monitor: null,
+  schema: null,
+  flags: null,
+  backfill: null,
+  stats: null,
+  verify: null
+};
+
+const MONITOR_URL = 'http://localhost:9000/stats';
+
+/* ---------- fetch with a short leash ------------------------------------ */
+async function req(url, options = {}, timeoutMs = 4000) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: abort.signal, cache: 'no-store' });
+    const text = await response.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+    if (!response.ok) {
+      const err = new Error((body && body.message) || (body && body.detail) || ('HTTP ' + response.status));
+      err.status = response.status;
+      err.body = body;
+      throw err;
+    }
+    return body;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const getJson  = (url, ms) => req(url, {}, ms);
+const postJson = (url, payload, ms) => req(url, {
+  method: 'POST',
+  headers: payload === undefined ? {} : { 'Content-Type': 'application/json' },
+  body: payload === undefined ? undefined : JSON.stringify(payload)
+}, ms);
+
+/* ---------- formatting -------------------------------------------------- */
+const num = n => (n === null || n === undefined || Number.isNaN(Number(n))) ? '—' : Number(n).toLocaleString('en-US');
+const money = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const clock = iso => {
+  if (!iso) return '—';
+  const d = new Date(iso.length <= 19 && !iso.endsWith('Z') ? iso : iso);
+  return Number.isNaN(d.getTime()) ? String(iso).slice(11, 19) : d.toLocaleTimeString('en-US', { hour12: false });
+};
+const escapeHtml = s => String(s === null || s === undefined ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/* ---------- toast + event log ------------------------------------------- */
+let toastTimer = null;
+function toast(message, kind) {
+  const existing = document.querySelector('.toast');
+  if (existing) existing.remove();
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  el.textContent = message;
+  document.body.appendChild(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), 4200);
+}
+
+const logged = [];
+function logEvent(message, kind) {
+  const stamp = new Date().toLocaleTimeString('en-US', { hour12: false });
+  logged.unshift({ stamp, message, kind: kind || 'info' });
+  if (logged.length > 40) logged.pop();
+  document.getElementById('eventLog').innerHTML = logged.slice(0, 8)
+    .map(e => `<div><time>${e.stamp}</time><span class="${e.kind}">${escapeHtml(e.message)}</span></div>`)
+    .join('');
+}
+
+/* ==========================================================================
+ * Probing. Green does not exist when this page first loads - that is the
+ * whole point of phase 02 - so every cycle retries whatever is down.
+ * ========================================================================== */
+async function probe(name) {
+  const slot = runtime[name];
+  const order = slot.base ? [slot.base, ...slot.candidates.filter(c => c !== slot.base)] : slot.candidates;
+  for (const base of order) {
+    try {
+      const info = await getJson(base + '/version', 2500);
+      const wasUp = slot.up;
+      slot.base = base;
+      slot.up = true;
+      slot.info = info;
+      if (!wasUp) logEvent(`${info.color} v${info.version} is answering on ${base}`, 'up');
+      return;
+    } catch (e) { /* try the next candidate */ }
+  }
+  if (slot.up) logEvent(`${name.toUpperCase()} stopped answering`, 'down');
+  slot.up = false;
+  slot.info = null;
+}
+
+/* ==========================================================================
+ * The signature: render the live column list.
+ * ========================================================================== */
+const COLUMN_TYPES = {
+  id: 'bigserial',
+  customer_name: 'varchar(200)',
+  customer_id: 'bigint',
+  amount: 'numeric(12,2)',
+  status: 'varchar(30)',
+  created_at: 'timestamp'
+};
+const everSeenColumns = [];   // so a dropped column can be shown as dropped
+
+function renderSchema() {
+  const schema = runtime.schema;
+  const chips = document.getElementById('schemaChips');
+
+  if (!schema || schema.error) {
+    chips.innerHTML = `<div class="chip"><span class="cname">schema unknown</span>
+      <span class="ctype">${escapeHtml(schema && schema.error ? schema.error : 'green v2 is not running')}</span></div>`;
+    document.getElementById('schemaVersion').textContent = 'flyway —';
+    return;
+  }
+
+  const columns = schema.orderColumns || [];
+  columns.forEach(c => { if (!everSeenColumns.includes(c)) everSeenColumns.push(c); });
+
+  const html = everSeenColumns.map(name => {
+    const present = columns.includes(name);
+    const type = COLUMN_TYPES[name] || '';
+    let cls = 'chip', badge = '';
+
+    if (!present) {
+      cls += ' gone';
+      badge = 'dropped';
+    } else if (name === 'customer_id') {
+      cls += ' new';
+      badge = schema.customerIdNullable ? 'nullable' : 'not null';
+    } else if (name === 'customer_name') {
+      // Amber once it is no longer required: that is the signal it can go.
+      if (schema.customerNameNullable) { cls += ' doomed'; badge = 'nullable · legacy'; }
+      else { badge = 'not null'; }
+    }
+
+    return `<div class="${cls}">
+        <span class="cname">${escapeHtml(name)}</span>
+        <span class="ctype">${escapeHtml(type)}</span>
+        ${badge ? `<span class="cbadge">${escapeHtml(badge)}</span>` : ''}
+      </div>`;
+  }).join('');
+
+  chips.innerHTML = html || '<div class="chip"><span class="cname">no columns</span></div>';
+
+  const version = document.getElementById('schemaVersion');
+  version.textContent = 'flyway ' + (schema.schemaVersion || '—');
+  version.className = 'pill ' + (schema.customerIdColumn ? 'blue' : 'grey');
+
+  const fk = document.getElementById('schemaFk');
+  fk.textContent = schema.customerForeignKey ? 'fk enforced' : 'fk not yet';
+  fk.className = 'pill ' + (schema.customerForeignKey ? 'green' : 'grey');
+}
+
+function renderCoverage() {
+  const stats = runtime.stats;
+  const fill = document.getElementById('covFill');
+  const rest = document.getElementById('covRest');
+  const pct = document.getElementById('covPct');
+  const counts = document.getElementById('covCounts');
+
+  if (!stats || !stats.totalOrders) {
+    fill.style.width = '0%'; rest.style.width = '100%';
+    pct.textContent = '—';
+    counts.textContent = stats ? 'no orders yet' : 'waiting for green';
+    return;
+  }
+  const withId = Number(stats.ordersWithCustomerId || 0);
+  const total = Number(stats.totalOrders);
+  const share = total ? (withId / total) * 100 : 0;
+
+  fill.style.width = share.toFixed(2) + '%';
+  rest.style.width = (100 - share).toFixed(2) + '%';
+  rest.style.background = share >= 100 ? 'var(--green-soft)' : 'var(--amber-soft)';
+  fill.style.background = share >= 100 ? 'var(--green)' : 'var(--blue)';
+  pct.textContent = share.toFixed(share >= 100 || share === 0 ? 0 : 2) + '%';
+  pct.style.color = share >= 100 ? 'var(--green)' : 'var(--ink)';
+  counts.textContent = `${num(withId)} / ${num(total)} orders · ${num(stats.ordersWithoutCustomerId)} still on name only · ${num(stats.customers)} customers`;
+}
+
+/* ==========================================================================
+ * Phase rail. Derived from observed state, so it cannot lie about progress.
+ * ========================================================================== */
+function buildPhases() {
+  const schema = runtime.schema;
+  const stats = runtime.stats;
+  const flags = runtime.flags;
+  const router = runtime.router;
+  const backfill = runtime.backfill;
+
+  const expanded = !!(schema && schema.customerIdColumn);
+  const greenUp = runtime.green.up;
+  const dualWrite = !!(flags && flags.dualWriteEnabled);
+  const readNew = !!(flags && flags.readSource === 'NEW');
+  const pending = stats ? Number(stats.ordersWithoutCustomerId || 0) : null;
+  const total = stats ? Number(stats.totalOrders || 0) : 0;
+  const backfilled = expanded && total > 0 && pending === 0;
+  const verified = !!(runtime.verify && runtime.verify.safeToCutOver);
+  const onGreen = !!(router && router.greenTarget && router.activeTarget === router.greenTarget);
+  const contracted = !!(schema && !schema.customerNameColumn && schema.customerIdColumn);
+
+  return [
+    {
+      title: 'Expand the schema',
+      detail: 'Add customer_id as a nullable column. Blue never mentions it, so Blue does not care.',
+      cmd: '.\\scripts\\migrate.ps1 -Target 2',
+      done: expanded
+    },
+    {
+      title: 'Deploy Green alongside Blue',
+      detail: 'Start v2 on :8082. Blue on :8081 keeps serving every request. Nothing is stopped.',
+      cmd: '.\\scripts\\deploy-green.ps1',
+      done: greenUp
+    },
+    {
+      title: 'Dual-write both columns',
+      detail: 'Green writes customer_name and customer_id in one INSERT. It only bites once Green takes traffic - the next step.',
+      cmd: 'toggle "dual write" above · already on by default',
+      done: greenUp && dualWrite && expanded
+    },
+    {
+      title: 'Move traffic to Green',
+      detail: 'Safe before the backfill: Green reads the legacy column and writes both. From now every new order is migrated, and Blue stays the rollback path.',
+      cmd: '.\\scripts\\switch-traffic.ps1 -To green',
+      done: onGreen
+    },
+    {
+      title: 'Backfill the old rows',
+      detail: pending === null
+        ? 'Copy existing names into customers, 1,000 rows per commit. New rows already arrive migrated via Green.'
+        : `${num(pending)} of ${num(total)} orders still have no customer_id.`,
+      cmd: 'press "Start backfill" above',
+      done: backfilled
+    },
+    {
+      title: 'Verify, then read from the new column',
+      detail: 'Count in the database, not the job. When every order resolves, flip reads to customers.name - the switch the gate actually protects.',
+      cmd: 'toggle "read source" to NEW above',
+      done: verified && readNew
+    },
+    {
+      title: 'Contract: drop the old column',
+      detail: 'Stop Blue, turn dual-write off, then drop customer_name. Only now is it safe.',
+      cmd: '.\\scripts\\migrate.ps1 -Target 4',
+      done: contracted
+    }
+  ];
+}
+
+function renderRail() {
+  const phases = buildPhases();
+  const firstOpen = phases.findIndex(p => !p.done);
+  document.getElementById('rail').innerHTML = phases.map((p, i) => {
+    const state = p.done ? 'done' : (i === firstOpen ? 'active' : 'todo');
+    const pill = p.done
+      ? '<span class="pill green">done</span>'
+      : (state === 'active' ? '<span class="pill blue">next</span>' : '<span class="pill grey">waiting</span>');
+    return `<div class="step ${state}">
+        <span class="idx">${String(i + 1).padStart(2, '0')}</span>
+        <div>
+          <div class="title">${escapeHtml(p.title)}</div>
+          <div class="detail">${escapeHtml(p.detail)}</div>
+          ${state === 'active' ? `<div class="cmd">${escapeHtml(p.cmd)}</div>` : ''}
+        </div>
+        ${pill}
+      </div>`;
+  }).join('');
+}
+
+/* ==========================================================================
+ * Traffic panel
+ * ========================================================================== */
+function renderTraffic() {
+  const body = document.getElementById('trafficBody');
+  const m = runtime.monitor;
+
+  if (!m) {
+    body.innerHTML = `<div class="empty">
+        <strong>No load running</strong>
+        Start the witness so the demo can prove nothing broke:
+        <div style="margin-top:8px"><code>node scripts\\traffic-monitor.js</code></div>
+      </div>`;
+    return;
+  }
+
+  const failed = Number(m.failed || 0);
+  const sent = Number(m.sent || 0);
+  const availability = sent ? ((Number(m.ok || 0) / sent) * 100) : 0;
+  const byDeployment = m.byDeployment || {};
+  const blueCount = Object.keys(byDeployment).filter(k => /BLUE/i.test(k)).reduce((a, k) => a + byDeployment[k], 0);
+  const greenCount = Object.keys(byDeployment).filter(k => /GREEN/i.test(k)).reduce((a, k) => a + byDeployment[k], 0);
+  const servedTotal = Math.max(1, blueCount + greenCount);
+
+  body.innerHTML = `
+    <div style="display:flex; gap:22px; margin-bottom:14px; flex-wrap:wrap">
+      <div class="metric">
+        <span class="value" style="color:${failed === 0 ? 'var(--green)' : 'var(--red)'}">${num(failed)}</span>
+        <span class="label">failed</span>
+      </div>
+      <div class="metric">
+        <span class="value">${num(sent)}</span>
+        <span class="label">sent</span>
+      </div>
+      <div class="metric">
+        <span class="value" style="font-size:16px">${availability.toFixed(3)}%</span>
+        <span class="label">available</span>
+      </div>
+    </div>
+    <div class="bar" style="margin-bottom:9px" role="img" aria-label="Share of requests served by each deployment">
+      <span style="width:${(blueCount / servedTotal * 100).toFixed(2)}%; background:var(--blue)"></span>
+      <span style="width:${(greenCount / servedTotal * 100).toFixed(2)}%; background:var(--green)"></span>
+    </div>
+    <dl class="kv">
+      <dt>blue served</dt><dd>${num(blueCount)}</dd>
+      <dt>green served</dt><dd>${num(greenCount)}</dd>
+      <dt>p95</dt><dd>${num(m.latencyP95Ms)} ms</dd>
+      <dt>outage</dt><dd style="color:${Number(m.outageMs || 0) === 0 ? 'var(--green)' : 'var(--red)'}">${num(m.outageMs)} ms</dd>
+    </dl>
+    ${m.lastFailure ? `<p class="warn-note">last failure ${escapeHtml(m.lastFailure.reason).slice(0, 120)}</p>` : ''}`;
+}
+
+/* ==========================================================================
+ * Write-path flags
+ * ========================================================================== */
+function renderFlags() {
+  const body = document.getElementById('flagsBody');
+  if (!runtime.green.up || !runtime.flags) {
+    body.innerHTML = `<p class="muted" style="font-size:12px; margin:0">
+      Green is not running yet. These flags belong to v2.</p>`;
+    return;
+  }
+  const flags = runtime.flags;
+  const schema = runtime.schema || {};
+  const lockedOff = schema.customerNameColumn && !schema.customerNameNullable;
+
+  body.innerHTML = `
+    <div style="margin-bottom:14px">
+      <div class="eyebrow" style="margin-bottom:6px">dual write</div>
+      <div class="seg" role="group" aria-label="Dual write">
+        <button type="button" data-dw="true"  aria-pressed="${flags.dualWriteEnabled}">on</button>
+        <button type="button" data-dw="false" aria-pressed="${!flags.dualWriteEnabled}">off</button>
+      </div>
+    </div>
+    <div>
+      <div class="eyebrow" style="margin-bottom:6px">read names from</div>
+      <div class="seg" role="group" aria-label="Read source">
+        <button type="button" data-rs="LEGACY" aria-pressed="${flags.readSource === 'LEGACY'}">customer_name</button>
+        <button type="button" data-rs="NEW"    aria-pressed="${flags.readSource === 'NEW'}">customers</button>
+      </div>
+    </div>
+    ${lockedOff ? `<p class="warn-note">customer_name is still NOT NULL, so dual-write cannot be turned
+      off yet. Apply V3 first.</p>` : ''}`;
+
+  body.querySelectorAll('[data-dw]').forEach(btn => btn.addEventListener('click', () =>
+    updateFlags({ dualWriteEnabled: btn.dataset.dw === 'true' })));
+  body.querySelectorAll('[data-rs]').forEach(btn => btn.addEventListener('click', () =>
+    updateFlags({ readSource: btn.dataset.rs })));
+}
+
+async function updateFlags(patch) {
+  try {
+    runtime.flags = await postJson(runtime.green.base + '/admin/flags', patch);
+    renderFlags();
+    const what = 'dualWriteEnabled' in patch
+      ? `dual-write ${patch.dualWriteEnabled ? 'on' : 'off'}`
+      : `reads now come from ${patch.readSource === 'NEW' ? 'customers.name' : 'orders.customer_name'}`;
+    logEvent(what, 'info');
+    toast(what, 'good');
+  } catch (e) {
+    toast(e.message, 'bad');
+    logEvent('flag change refused: ' + e.message, 'down');
+  }
+}
+
+/* ==========================================================================
+ * Backfill
+ * ========================================================================== */
+function renderBackfill() {
+  const stateEl = document.getElementById('backfillState');
+  const statsEl = document.getElementById('backfillStats');
+  const noteEl = document.getElementById('backfillNote');
+  const fill = document.getElementById('bfFill');
+  const status = runtime.backfill;
+
+  const startBtn = document.getElementById('startBackfill');
+  const stopBtn = document.getElementById('stopBackfill');
+
+  if (!runtime.green.up || !status) {
+    stateEl.textContent = 'green down';
+    stateEl.className = 'pill grey';
+    statsEl.innerHTML = '<dt>status</dt><dd class="muted">waiting for green v2</dd>';
+    fill.style.width = '0%';
+    startBtn.disabled = true; stopBtn.disabled = true;
+    noteEl.hidden = true;
+    return;
+  }
+
+  const running = status.state === 'RUNNING';
+  startBtn.disabled = running;
+  stopBtn.disabled = !running;
+
+  const tone = { RUNNING: 'blue', COMPLETED: 'green', FAILED: 'red', STOPPED: 'amber', IDLE: 'grey' };
+  stateEl.textContent = String(status.state || 'idle').toLowerCase();
+  stateEl.className = 'pill ' + (tone[status.state] || 'grey');
+
+  const pct = Number(status.percentComplete || 0);
+  fill.style.width = Math.max(0, Math.min(100, pct)).toFixed(2) + '%';
+  fill.style.background = status.state === 'COMPLETED' ? 'var(--green)' : 'var(--blue)';
+
+  statsEl.innerHTML = `
+    <dt>progress</dt><dd>${pct.toFixed(2)}%</dd>
+    <dt>updated</dt><dd>${num(status.processed)}${status.pendingAtStart ? ' / ' + num(status.pendingAtStart) : ''}</dd>
+    <dt>remaining</dt><dd style="color:${Number(status.remaining) === 0 ? 'var(--green)' : 'var(--ink)'}">${num(status.remaining)}</dd>
+    <dt>batches</dt><dd>${num(status.batches)} &times; ${num(status.batchSize)}</dd>
+    <dt>rate</dt><dd>${status.rowsPerSecond ? num(Math.round(status.rowsPerSecond)) + ' rows/s' : '—'}</dd>
+    <dt>eta</dt><dd>${status.etaSeconds === null || status.etaSeconds === undefined ? '—' : num(status.etaSeconds) + ' s'}</dd>
+    <dt>elapsed</dt><dd>${num(status.elapsedSeconds)} s</dd>`;
+
+  if (status.message) { noteEl.hidden = false; noteEl.textContent = status.message; }
+  else { noteEl.hidden = true; }
+}
+
+document.getElementById('startBackfill').addEventListener('click', async () => {
+  const batchSize = document.getElementById('batchSize').value || 1000;
+  const throttleMs = document.getElementById('throttleMs').value || 25;
+  try {
+    runtime.backfill = await postJson(
+      `${runtime.green.base}/admin/backfill/start?batchSize=${batchSize}&throttleMs=${throttleMs}`, undefined, 8000);
+    logEvent(`backfill started, ${batchSize} rows per commit`, 'info');
+    toast('Backfill started', 'good');
+    renderBackfill();
+  } catch (e) {
+    toast(e.message, 'bad');
+    logEvent('backfill refused: ' + e.message, 'down');
+  }
+});
+
+document.getElementById('stopBackfill').addEventListener('click', async () => {
+  try {
+    runtime.backfill = await postJson(runtime.green.base + '/admin/backfill/stop', undefined, 8000);
+    logEvent('backfill stop requested', 'info');
+    renderBackfill();
+  } catch (e) { toast(e.message, 'bad'); }
+});
+
+/* ==========================================================================
+ * Verification
+ * ========================================================================== */
+function renderVerify() {
+  const body = document.getElementById('verifyBody');
+  const report = runtime.verify;
+  document.getElementById('runVerify').disabled = !runtime.green.up;
+
+  if (!report) {
+    body.innerHTML = `<p class="muted" style="font-size:12px; margin:0">
+      Run this after the backfill. If a single check fails, do not flip reads to the new column.</p>`;
+    return;
+  }
+
+  const rows = (report.gatingChecks || []).concat(report.progressChecks || []).map(c => {
+    const tone = { PASS: 'green', FAIL: 'red', SKIPPED: 'grey', INFO: 'blue' }[c.status] || 'grey';
+    return `<tr>
+        <td><span class="pill ${tone}">${escapeHtml(String(c.status).toLowerCase())}</span></td>
+        <td style="font-family:var(--sans)">${escapeHtml(c.name)}</td>
+        <td class="num">${c.value === null || c.value === undefined ? '' : num(c.value)}</td>
+        <td class="muted" style="font-family:var(--sans); font-size:11.5px">${escapeHtml(c.detail || '')}</td>
+      </tr>`;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="verdict ${report.safeToCutOver ? 'pass' : 'fail'}">
+      <strong>${report.safeToCutOver ? 'Safe to cut over' : 'Do not cut over'}</strong>
+      ${escapeHtml(report.summary || '')}
+    </div>
+    <table>
+      <thead><tr><th>result</th><th>check</th><th class="num">count</th><th>detail</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <p class="muted" style="font-size:11px; margin:12px 0 0">
+      Generated ${escapeHtml(clock(report.generatedAt))} against schema ${escapeHtml(report.schemaVersion || '—')}.
+    </p>`;
+}
+
+document.getElementById('runVerify').addEventListener('click', async () => {
+  try {
+    runtime.verify = await getJson(runtime.green.base + '/admin/verify', 15000);
+    renderVerify(); renderRail();
+    logEvent(`verification ${runtime.verify.overall}: ${runtime.verify.summary}`,
+      runtime.verify.safeToCutOver ? 'up' : 'down');
+    toast(runtime.verify.safeToCutOver ? 'Verification passed' : 'Verification failed',
+      runtime.verify.safeToCutOver ? 'good' : 'bad');
+  } catch (e) { toast(e.message, 'bad'); }
+});
+
+/* ==========================================================================
+ * Orders: write and read, per deployment
+ * ========================================================================== */
+let writeTarget = 'active';
+let readTarget = 'green';
+
+function baseFor(target) {
+  if (target === 'blue') return runtime.blue.base || 'http://localhost:8081/api';
+  if (target === 'green') return runtime.green.base || 'http://localhost:8082/api';
+  return runtime.active.base;
+}
+
+function wireSegment(id, onPick) {
+  const group = document.getElementById(id);
+  group.addEventListener('click', event => {
+    const btn = event.target.closest('button[data-t]');
+    if (!btn) return;
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    onPick(btn.dataset.t);
+  });
+}
+wireSegment('writeTarget', t => { writeTarget = t; });
+wireSegment('readSourceSel', t => { readTarget = t; refreshOrders(); });
+
+async function placeOrder(quiet) {
+  const payload = {
+    customerName: document.getElementById('customerName').value.trim(),
+    amount: Number(document.getElementById('amount').value)
+  };
+  const result = document.getElementById('orderResult');
+  try {
+    const order = await postJson(baseFor(writeTarget) + '/orders', payload, 8000);
+    const idPart = order.customerId
+      ? `customer_id=${order.customerId}`
+      : 'customer_id=NULL — this row needs the backfill';
+    result.innerHTML = `<span style="color:var(--green)">201</span> order #${order.id}
+      served by ${escapeHtml(order.servedBy || '?')}<br>${escapeHtml(idPart)}`;
+    if (!quiet) toast(`Order #${order.id} created by ${order.servedBy}`, 'good');
+    refreshOrders();
+    return true;
+  } catch (e) {
+    const remedy = e.body && e.body.remedy ? ' — ' + e.body.remedy : '';
+    result.innerHTML = `<span style="color:var(--red)">${e.status || 'error'}</span>
+      ${escapeHtml(e.message)}${escapeHtml(remedy)}`;
+    if (!quiet) toast(e.message, 'bad');
+    logEvent('write rejected: ' + e.message, 'down');
+    return false;
+  }
+}
+
+document.getElementById('orderForm').addEventListener('submit', event => {
+  event.preventDefault();
+  placeOrder(false);
+});
+
+document.getElementById('placeTen').addEventListener('click', async () => {
+  const button = document.getElementById('placeTen');
+  button.disabled = true;
+  let ok = 0;
+  for (let i = 0; i < 10; i++) { if (await placeOrder(true)) ok++; }
+  button.disabled = false;
+  toast(`${ok} of 10 orders created`, ok === 10 ? 'good' : 'bad');
+});
+
+async function refreshOrders() {
+  const body = document.getElementById('ordersBody');
+  const footer = document.getElementById('ordersFooter');
+  try {
+    const orders = await getJson(baseFor(readTarget) + '/orders?limit=25', 6000);
+    if (!Array.isArray(orders) || orders.length === 0) {
+      body.innerHTML = '<tr><td colspan="7" class="muted">No orders yet. Place one, or seed 100,000.</td></tr>';
+      footer.textContent = '';
+      return;
+    }
+    body.innerHTML = orders.map(o => {
+      const legacy = o.legacyCustomerName !== undefined ? o.legacyCustomerName : o.customerName;
+      const hasId = o.customerId !== null && o.customerId !== undefined;
+      const readFrom = o.nameReadFrom || 'orders.customer_name';
+      const short = /^customers\.name/.test(readFrom) ? 'customers' : 'legacy';
+      return `<tr class="${hasId ? '' : 'pending'}">
+          <td class="num">${o.id}</td>
+          <td>${legacy === null || legacy === undefined ? '<span class="muted">dropped</span>' : escapeHtml(legacy)}</td>
+          <td class="num">${hasId ? o.customerId : '<span style="color:var(--amber)">NULL</span>'}</td>
+          <td>${o.resolvedCustomerName ? escapeHtml(o.resolvedCustomerName) : '<span class="muted">—</span>'}</td>
+          <td class="num">${money(o.amount)}</td>
+          <td><span class="pill ${short === 'customers' ? 'green' : 'grey'}" title="${escapeHtml(readFrom)}">${short}</span></td>
+          <td class="muted">${escapeHtml(clock(o.createdAt))}</td>
+        </tr>`;
+    }).join('');
+    footer.textContent = `${orders.length} newest rows, read through ${readTarget === 'active' ? 'nginx :80' : readTarget + ' directly'} (${orders[0].servedBy || '?'}).`;
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="7" style="color:var(--red)">${escapeHtml(e.message)}</td></tr>`;
+    footer.textContent = '';
+  }
+}
+
+/* ==========================================================================
+ * Header state
+ * ========================================================================== */
+function renderHeader() {
+  const target = document.getElementById('routerTarget');
+  if (runtime.router) {
+    // Compare against the target Nginx reports, not the word "green": in local
+    // mode both targets are loopback ports and neither contains the word.
+    const isGreen = runtime.router.activeTarget === runtime.router.greenTarget;
+    target.textContent = (isGreen ? 'GREEN v2 · ' : 'BLUE v1 · ') + runtime.router.activeTarget;
+    target.className = 'pill ' + (isGreen ? 'green' : 'blue');
+  } else {
+    target.textContent = 'nginx not reachable';
+    target.className = 'pill grey';
+  }
+  document.getElementById('blueDot').className = 'dot ' + (runtime.blue.up ? 'on' : 'off');
+  document.getElementById('greenDot').className = 'dot ' + (runtime.green.up ? 'on' : 'off');
+}
+
+/* ==========================================================================
+ * The poll loop
+ * ========================================================================== */
+let lastSignature = null;
+
+function schemaSignature() {
+  const s = runtime.schema;
+  if (!s) return 'none';
+  return [(s.orderColumns || []).join(','), s.schemaVersion, s.customerIdNullable,
+          s.customerNameNullable, s.customerForeignKey].join('|');
+}
+
+async function tick() {
+  const dot = document.getElementById('pollDot');
+  dot.className = 'dot live on';
+
+  await Promise.all([probe('blue'), probe('green')]);
+
+  // Nginx
+  try {
+    runtime.router = await getJson(ORIGIN + '/router/active', 2500);
+  } catch (e) { runtime.router = null; }
+
+  // The witness
+  try {
+    runtime.monitor = await getJson(MONITOR_URL, 2000);
+  } catch (e) { runtime.monitor = null; }
+
+  // Everything that only Green can tell us
+  if (runtime.green.up) {
+    const base = runtime.green.base;
+    const [schema, flags, backfill, stats] = await Promise.all([
+      getJson(base + '/admin/schema').catch(() => null),
+      getJson(base + '/admin/flags').catch(() => null),
+      getJson(base + '/admin/backfill/status').catch(() => null),
+      getJson(base + '/stats').catch(() => null)
+    ]);
+    if (schema) runtime.schema = schema;
+    if (flags) runtime.flags = flags;
+    if (backfill) runtime.backfill = backfill;
+    if (stats) runtime.stats = stats;
+  }
+
+  // Notice schema changes out loud - this is the demo's punchline.
+  const signature = schemaSignature();
+  if (lastSignature && signature !== lastSignature) {
+    const before = new Set(lastSignature.split('|')[0].split(','));
+    const after = new Set(signature.split('|')[0].split(','));
+    after.forEach(c => { if (c && !before.has(c)) logEvent(`column appeared: orders.${c}`, 'up'); });
+    before.forEach(c => { if (c && !after.has(c)) logEvent(`column dropped: orders.${c}`, 'down'); });
+    const oldVersion = lastSignature.split('|')[1];
+    const newVersion = signature.split('|')[1];
+    if (oldVersion !== newVersion) logEvent(`flyway schema is now ${newVersion}`, 'info');
+  }
+  lastSignature = signature;
+
+  renderHeader();
+  renderSchema();
+  renderCoverage();
+  renderRail();
+  renderTraffic();
+  renderFlags();
+  renderBackfill();
+  renderVerify();
+
+  dot.className = 'dot live ' + (runtime.blue.up || runtime.green.up ? 'on' : 'off');
+  document.getElementById('pollLabel').textContent =
+    (runtime.backfill && runtime.backfill.state === 'RUNNING') ? 'live · backfilling' : 'live';
+}
+
+async function loop() {
+  try { await tick(); } catch (e) { console.error(e); }
+  const fast = runtime.backfill && runtime.backfill.state === 'RUNNING';
+  setTimeout(loop, fast ? 800 : 2200);
+}
+
+logEvent('console opened', 'info');
+tick().then(refreshOrders).then(() => setTimeout(loop, 2200));
+setInterval(refreshOrders, 5000);
+</script>
+</body>
+</html>

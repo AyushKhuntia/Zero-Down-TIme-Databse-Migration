@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.5</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.zdt</groupId>
+    <artifactId>zdt-migration-platform</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+
+    <name>Zero-Downtime Database Migration Platform</name>
+    <description>
+        Order management system that changes orders.customer_name into orders.customer_id
+        while it keeps serving traffic, using the expand-contract pattern with Flyway,
+        two application versions and an Nginx blue/green switch.
+    </description>
+
+    <properties>
+        <java.version>17</java.version>
+        <flyway.plugin.version>10.15.0</flyway.plugin.version>
+        <postgresql.driver.version>42.7.3</postgresql.driver.version>
+    </properties>
+
+    <modules>
+        <!-- Owns the schema. Nothing else is allowed to change the database. -->
+        <module>db-migrations</module>
+        <!-- BLUE: the legacy application. Knows only orders.customer_name. -->
+        <module>order-service-v1</module>
+        <!-- GREEN: the new application. Dual-writes, backfills, verifies. -->
+        <module>order-service-v2</module>
+    </modules>
+
+</project>

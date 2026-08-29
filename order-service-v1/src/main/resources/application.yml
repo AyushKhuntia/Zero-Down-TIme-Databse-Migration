@@ -1,0 +1,58 @@
+# ---------------------------------------------------------------------------
+# BLUE - order-service v1
+#
+# Note what is missing: there is no Flyway section, because this application
+# never touches the schema. It connects to a database that someone else has
+# already migrated, which is precisely why a second version can run beside it.
+# ---------------------------------------------------------------------------
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: order-service-v1
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/zdt_migration}
+    username: ${DB_USER:zdt}
+    password: ${DB_PASSWORD:zdt_secret}
+    hikari:
+      pool-name: blue-pool
+      maximum-pool-size: 12
+      connection-timeout: 5000
+      # Validate connections before handing them to a request. If PostgreSQL
+      # killed a connection mid-DDL (ACCESS EXCLUSIVE lock during ALTER TABLE),
+      # HikariCP will detect it here and replace it rather than returning a dead
+      # connection that causes "Connection is closed" HTTP 500s.
+      keepalive-time: 30000
+      connection-test-query: SELECT 1
+      validation-timeout: 1000
+  jpa:
+    open-in-view: false
+    hibernate:
+      # The application must never alter the schema. Flyway owns it.
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.zdt: INFO
+    org.hibernate.SQL: INFO

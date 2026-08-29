@@ -1,0 +1,71 @@
+# ---------------------------------------------------------------------------
+# GREEN - order-service v2
+#
+# Same database, same credentials, no Flyway. The only difference from BLUE that
+# matters is the migration section at the bottom, and every value in it can be
+# changed at runtime through /api/admin/flags - a cutover step that needs a
+# restart is a cutover step that risks downtime.
+# ---------------------------------------------------------------------------
+server:
+  port: ${SERVER_PORT:8082}
+  shutdown: graceful
+
+spring:
+  application:
+    name: order-service-v2
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/zdt_migration}
+    username: ${DB_USER:zdt}
+    password: ${DB_PASSWORD:zdt_secret}
+    hikari:
+      pool-name: green-pool
+      # Larger than BLUE's: this deployment also runs the backfill, and the
+      # backfill must never be able to starve live traffic of connections.
+      maximum-pool-size: 16
+      connection-timeout: 5000
+      # Validate connections before use — same reason as BLUE.
+      keepalive-time: 30000
+      connection-test-query: SELECT 1
+      validation-timeout: 1000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 100
+        order_updates: true
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+migration:
+  # Write orders.customer_name as well as orders.customer_id. Stays on until the
+  # backfill is verified, V3 has released the legacy column, and BLUE is stopped.
+  dual-write-enabled: ${MIGRATION_DUAL_WRITE:true}
+  # LEGACY reads the old column, NEW reads customers.name through the join.
+  read-source: ${MIGRATION_READ_SOURCE:LEGACY}
+  # How often to re-read the shape of the orders table.
+  schema-poll-ms: ${MIGRATION_SCHEMA_POLL_MS:5000}
+  backfill:
+    batch-size: ${MIGRATION_BACKFILL_BATCH_SIZE:1000}
+    # A deliberate pause between batches. In production this is what stops a
+    # backfill from saturating IO; in the demo it is also what makes the progress
+    # bar watchable.
+    throttle-ms: ${MIGRATION_BACKFILL_THROTTLE_MS:25}
+
+logging:
+  level:
+    com.zdt: INFO
